@@ -12,11 +12,11 @@ import requests
 text_data = {}
 # 读取test和train的文本数据，存储在text_data中，格式为[(accession_num, text), ...]
 # 读取 train
-meta = pd.read_csv(r"F:\ARDS\ards_dl\data\train_cxr_metadata.csv", index_col=False,
+meta = pd.read_csv("ards_dl2025/data/train_cxr_metadata.csv", index_col=False,
                    dtype={'Patient ID': str, 'Accession Number': str, 'dicom': str})
 for i in range(meta.shape[0]):
     accession_num = meta['Accession Number'][i]
-    file_path = r"F:\ARDS\mimic_cxr_data\physionet.org\files\mimic-cxr\2.1.0\all\train\cxr_reports/s" + accession_num + ".txt"
+    file_path = "ards_dl2025/data/train/cxr_reports/s" + accession_num + ".txt"
     if os.path.exists(file_path):
         with open(file_path, 'rb') as textf:
             text_byte = textf.read()
@@ -30,11 +30,11 @@ for i in range(meta.shape[0]):
         text_data[accession_num] = text
 
 # 读取 test
-meta = pd.read_csv(r"F:\ARDS\ards_dl\data\test_cxr_metadata.csv", index_col=False,
+meta = pd.read_csv("ards_dl2025/data/test_cxr_metadata.csv", index_col=False,
                    dtype={'Patient ID': str, 'Accession Number': str, 'dicom': str})
 for i in range(meta.shape[0]):
     accession_num = meta['Accession Number'][i]
-    file_path = r"F:\ARDS\mimic_cxr_data\physionet.org\files\mimic-cxr\2.1.0\all\test\cxr_reports/s" + accession_num + ".txt"
+    file_path = "ards_dl2025/data/test/cxr_reports/s" + accession_num + ".txt"
     if os.path.exists(file_path):
         with open(file_path, 'rb') as textf:
             text_byte = textf.read()
@@ -54,70 +54,71 @@ print('文本数据数量: ', len(text_data))
 
 # ===================== 核心：Qwen3-Embedding-8B 接口版 =====================
 # 【你只需要改这 4 行】
-API_KEY = ''                # 你的密钥
-API_BASE = "http://localhost:8000/v1"  # 你的embedding服务地址
-MODEL_NAME = "qwen3-embedding-8b"
-LOCAL_TOKENIZER = "Qwen/Qwen3-Embedding-8B"
+# client = openai.OpenAI(
+#     api_key="empty",          # 你的vLLM API KEY
+#     base_url="http://localhost:8000/v1"  # 你的vLLM 地址
+# )
 
-# 加载本地 tokenizer（满足你要求：必须用 transformers 加载）
-tokenizer = transformers.AutoTokenizer.from_pretrained(LOCAL_TOKENIZER)
+# embedding_dict = {}
+# EMBEDDING_DIM = 4096  # Qwen3-Embedding-8B 固定维度
 
-# 接口请求头
-headers = {
-    "Authorization": f"Bearer {API_KEY}",
-    "Content-Type": "application/json"
-}
+# print("\n开始生成 Embedding...")
+# for acc_num, text in tqdm(text_data.items()):
+#     if not text:
+#         embedding_dict[acc_num] = torch.zeros(EMBEDDING_DIM)
+#         continue
 
-embedding_dict = {}
+#     try:
+#         # ✅ 直接调用接口，文本丢进去，直接返回向量
+#         response = client.embeddings.create(
+#             model="qwen3-embedding",
+#             input = text,
+#             encoding_format = "float"
+#         )
+#         emb = response.data[0].embedding
+#         embedding_dict[acc_num] = torch.tensor(emb)
 
-print("\n开始生成 Embedding...")
-for acc_num, text in tqdm(text_data.items()):
-    if not text:
-        embedding_dict[acc_num] = torch.zeros(8192)  # Qwen3-Embedding 维度
-        continue
+#     except Exception as e:
+#         print(f"失败 {acc_num}: {str(e)}")
+#         embedding_dict[acc_num] = torch.zeros(EMBEDDING_DIM)
 
-    # 本地 tokenizer 截断（防止超长）
-    inputs = tokenizer(
-        text,
-        truncation=True,
-        max_length=8192,
-        return_tensors="pt"
-    )
-    trunc_text = tokenizer.decode(inputs["input_ids"][0], skip_special_tokens=True)
+# # ===================== 保存你要的张量字典 =====================
+# # 保存 .pth (PyTorch 张量字典，直接 {accession_num: tensor})
+# torch.save(embedding_dict, "cxr_embeddings_qwen8b.pth")
+# print("\n✅ 保存完成：cxr_embeddings_qwen8b.pth")
+# print("格式：{accession_num: embedding_tensor}")
 
-    # 调用 OpenAI 兼容接口
-    payload = {
-        "input": trunc_text,
-        "model": MODEL_NAME,
-        "encoding_format": "float"
-    }
 
-    try:
-        resp = requests.post(f"{API_BASE}/embeddings", 
-                             headers=headers, 
-                             json=payload, 
-                             timeout=60)
-        resp.raise_for_status()
-        data = resp.json()
-        emb = data["data"][0]["embedding"]
-        embedding_dict[acc_num] = torch.tensor(emb)
-    except Exception as e:
-        print(f"失败 {acc_num}: {str(e)}")
-        embedding_dict[acc_num] = torch.zeros(8192)
+# # 保存 parquet
+# df = pd.DataFrame({
+#     "accession_num": list(embedding_dict.keys()),
+#     "embedding": [v.numpy().tolist() for v in embedding_dict.values()]
+# })
+# df.to_parquet("cxr_embeddings_qwen8b.parquet", index=False)
+# print("✅ 已保存 parquet")
 
-# ===================== 保存 =====================
-# 保存 .pth 张量字典（你要的格式）
-torch.save(embedding_dict, "cxr_embeddings_qwen8b.pth")
-print("\n✅ 已保存张量字典：cxr_embeddings_qwen8b.pth")
-print(f"   格式：{{accession_num: tensor}}")
 
-# 保存 parquet
-df = pd.DataFrame({
-    "accession_num": list(embedding_dict.keys()),
-    "embedding": [v.numpy().tolist() for v in embedding_dict.values()]
-})
-df.to_parquet("cxr_embeddings_qwen8b.parquet", index=False)
-print("✅ 已保存 parquet")
+# 1. 加载你保存好的 .pth 文件
+embedding_dict = torch.load("cxr_embeddings_qwen8b.pth")
+
+# 2. 输出基本信息（验证是否成功加载）
+print("="*50)
+print(f"✅ 成功加载！总共有 {len(embedding_dict)} 个报告的嵌入向量")
+print("="*50)
+
+# 3. 随机取一个例子查看
+first_key = next(iter(embedding_dict.keys()))
+first_emb = embedding_dict[first_key]
+
+print(f"\n📌 示例 Accession Number: {first_key}")
+print(f"📌 嵌入向量形状: {first_emb.shape}")
+print(f"📌 向量数据类型: {first_emb.dtype}")
+print(f"📌 向量前5个值: {first_emb[:5]}")
+print("📌 向量前5个值完整精度", first_emb[:5].tolist())
+print(f"📌 向量均值: {first_emb.mean():.4f}")
+print(f"📌 向量范数: {first_emb.norm():.4f}")
+
+print("\n🎉 如果上面能正常输出，说明你的 .pth 完全没问题！")
 
 '''
 vllm serve Model/qwen3_embedding_0.6B --served-model-name qwen3-embedding --trust-remote-code --task embedding --port 8001  #注意一定要加 --task embedding 参数
